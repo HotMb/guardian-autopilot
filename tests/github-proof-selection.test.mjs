@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 import {selectProvenCandidate} from '../scripts/github-proof-selection.mjs';
 
 const git = promisify(execFile);
@@ -81,6 +82,9 @@ test('a proven candidate can run the real cleanup experiment with tracked verifi
     assert.equal(report.baseCommit, head);
     assert.equal(report.candidate, candidate);
     assert.equal(report.verified, true);
+    assert.equal(report.selection, 'closed-world');
+    assert.equal(report.patchSha256, createHash('sha256').update(patch, 'utf8').digest('hex'));
+    assert.match(report.note, /revalidat/i);
     assert.match(patch, /deleted file mode/);
     assert.match(patch, /src\/orphan\.js/);
     assert.equal(await readFile(join(root, candidate), 'utf8'), 'export const orphan = true;\n');

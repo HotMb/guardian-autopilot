@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {lstat, realpath, writeFile} from 'node:fs/promises';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -86,7 +87,8 @@ async function main() {
   if (patch.trim() === '') throw new Error('Review patch is empty');
   if (selectProvenCandidate && await selectProvenCandidate(target, head) !== args['--candidate']) throw new Error('Candidate proof changed during verification');
   const report = {baseCommit: head, candidate: args['--candidate'], reviewCommit: result.commit, verified: true,
-    note: 'Review experiment only. Passing checks do not prove that removal is safe; inspect the patch and external usage before applying it.'};
+    selection: selectProvenCandidate ? 'closed-world' : 'manual', patchSha256: createHash('sha256').update(patch, 'utf8').digest('hex'),
+    note: 'Review experiment only. Report and hash are not authorization. Revalidate the exact commit, any claimed proof and external usage before applying; passing checks do not prove removal is safe.'};
   await writeFile(resolve(output, 'cleanup.patch'), patch, {flag: 'wx'});
   await writeFile(resolve(output, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, {flag: 'wx'});
   console.log('Review patch created. The original checkout was not changed.');
