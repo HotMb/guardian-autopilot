@@ -172,6 +172,9 @@ test('end-to-end GitHub push authenticates, queues every commit, scans archives,
       assert.equal(check.output.conclusion, 'neutral');
       assert.match(check.output.summary, /read-only/i);
       assert.match(check.output.summary, /did not execute repository scripts/i);
+      assert.match(check.output.summary, /manually review the candidate and its runtime and external uses independently of this report/i);
+      assert.match(check.output.summary, /separately run the cleanup review workflow as an experiment/i);
+      assert.match(check.output.summary, /passing checks do not prove a file is unused or authorize deletion/i);
       assert.match(check.output.summary, /Files scanned: 2/);
       assert.doesNotMatch(check.output.summary, /repository scripts must not run/);
     }
