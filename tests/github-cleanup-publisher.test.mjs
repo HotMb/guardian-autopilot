@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -64,6 +64,97 @@ test('publishes one deletion as a draft for review without changing the checkout
   assert.match(pull.body, /external/i);
   assert.equal(await readFile(join(input.target, input.candidate), 'utf8'), 'export const unused = true;\n');
   assert.equal((await git(input.target, 'status', '--porcelain')).stdout.trim(), '');
+});
+
+test('rejects a missing verification file before contacting GitHub', async () => {
+  const input = await fixture();
+  const api = github(input.head);
+  await assert.rejects(publishCleanup({...input, checks: 'missing.json', fetch: api.fetch}), /verification file/i);
+  assert.equal(api.requests.length, 0);
+});
+
+test('rejects a verification file hidden from Git status but absent in the checkout', async () => {
+  const input = await fixture();
+  await git(input.target, 'update-index', '--skip-worktree', 'checks.json');
+  await rm(join(input.target, 'checks.json'));
+  assert.equal((await git(input.target, 'status', '--porcelain')).stdout.trim(), '');
+  const api = github(input.head);
+  await assert.rejects(publishCleanup({...input, fetch: api.fetch}), /verification file|index/i);
+  assert.equal(api.requests.length, 0);
+});
+
+test('rejects a modified candidate hidden by assume-unchanged', async () => {
+  const input = await fixture();
+  await git(input.target, 'update-index', '--assume-unchanged', input.candidate);
+  await writeFile(join(input.target, input.candidate), 'modified but hidden');
+  assert.equal((await git(input.target, 'status', '--porcelain')).stdout.trim(), '');
+  const api = github(input.head);
+  await assert.rejects(publishCleanup({...input, fetch: api.fetch}), /index/i);
+  assert.equal(api.requests.length, 0);
+});
+
+test('rejects a tracked directory used as the verification file before contacting GitHub', async () => {
+  const input = await fixture();
+  const api = github(input.head);
+  await assert.rejects(publishCleanup({...input, checks: 'src', fetch: api.fetch}), /verification file/i);
+  assert.equal(api.requests.length, 0);
+});
+
+test('rejects a verification path that only prefixes a tracked filename', async () => {
+  const input = await fixture();
+  const api = github(input.head);
+  await assert.rejects(publishCleanup({...input, checks: 'checks', fetch: api.fetch}), /verification file/i);
+  assert.equal(api.requests.length, 0);
+});
+
+test('rejects a tracked symbolic link as the verification file', async () => {
+  const input = await fixture();
+  await git(input.target, 'config', 'core.symlinks', 'false');
+  const blob = (await git(input.target, 'hash-object', '-w', 'checks.json')).stdout.trim();
+  await git(input.target, 'update-index', '--add', '--cacheinfo', `120000,${blob},checks-link`);
+  await git(input.target, 'commit', '-qm', 'add symlink');
+  await git(input.target, 'checkout', 'HEAD', '--', 'checks-link');
+  input.head = (await git(input.target, 'rev-parse', 'HEAD')).stdout.trim();
+  const api = github(input.head);
+  await assert.rejects(publishCleanup({...input, checks: 'checks-link', fetch: api.fetch}), /verification file/i);
+  assert.equal(api.requests.length, 0);
+});
+
+test('rejects checkout changes during publication before creating GitHub objects', async () => {
+  const input = await fixture();
+  const api = github(input.head);
+  const fetch = async (url, options) => {
+    const response = await api.fetch(url, options);
+    if (new URL(url).pathname === '/users/HotMb') await writeFile(join(input.target, input.candidate), 'changed during publication');
+    return response;
+  };
+  await assert.rejects(publishCleanup({...input, fetch}), /clean|changed/i);
+  assert.equal(api.requests.some((request) => request.method === 'POST'), false);
+});
+
+test('rejects checkout changes after tree creation before creating a branch', async () => {
+  const input = await fixture();
+  const api = github(input.head);
+  const fetch = async (url, options) => {
+    const response = await api.fetch(url, options);
+    if (new URL(url).pathname.endsWith('/git/trees')) await writeFile(join(input.target, input.candidate), 'changed after tree creation');
+    return response;
+  };
+  await assert.rejects(publishCleanup({...input, fetch}), /clean|changed/i);
+  assert.equal(api.requests.some((request) => request.path.endsWith('/git/refs')), false);
+  assert.equal(api.requests.some((request) => request.path.endsWith('/pulls')), false);
+});
+
+test('does not open a pull request if checkout changes after branch creation', async () => {
+  const input = await fixture();
+  const api = github(input.head);
+  const fetch = async (url, options) => {
+    const response = await api.fetch(url, options);
+    if (new URL(url).pathname.endsWith('/git/refs') && options.method === 'POST') await writeFile(join(input.target, input.candidate), 'changed after branch creation');
+    return response;
+  };
+  await assert.rejects(publishCleanup({...input, fetch}), /guardian\/cleanup-123-1/i);
+  assert.equal(api.requests.some((request) => request.path.endsWith('/pulls')), false);
 });
 
 test('refuses protected, unsafe, dirty and stale targets before writing to GitHub', async () => {

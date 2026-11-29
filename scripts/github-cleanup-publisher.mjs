@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
-import {resolve} from 'node:path';
+import {lstat, realpath} from 'node:fs/promises';
+import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {WorktreeExecutor} from '@cleancode/core/executor';
@@ -27,8 +28,24 @@ export async function publishCleanup(input) {
       || branch.startsWith('-') || /[\x00-\x20\x7f~^:?*\[\\]/.test(branch)) throw new Error('Invalid cleanup publication inputs');
   const target = resolve(input.target);
   await git(target, 'check-ref-format', '--branch', branch);
-  if ((await git(target, 'status', '--porcelain=v1', '--untracked-files=all')).trim()) throw new Error('Checkout must be clean');
-  if ((await git(target, 'rev-parse', 'HEAD')).trim().toLowerCase() !== head) throw new Error('Checkout does not match reviewed commit');
+  async function checkCheckout() {
+    const indexEntries = (await git(target, 'ls-files', '-v', '-z')).split('\0').filter(Boolean);
+    if (indexEntries.some((entry) => /^[a-zS] /.test(entry))) throw new Error('Git index hides files from checkout validation');
+    if ((await git(target, 'status', '--porcelain=v1', '--untracked-files=all')).trim()) throw new Error('Checkout must be clean');
+    if ((await git(target, 'rev-parse', 'HEAD')).trim().toLowerCase() !== head) throw new Error('Checkout changed from reviewed commit');
+  }
+  await checkCheckout();
+  const checksEntry = await git(target, 'ls-tree', '-z', head, '--', checks);
+  const checksMatch = /^(?:100644|100755) blob [a-f\d]{40}\t([^\0]+)\0$/i.exec(checksEntry);
+  if (!checksMatch || checksMatch[1] !== checks) throw new Error('Verification file must be a tracked regular file in the reviewed commit');
+  try {
+    const checksPath = resolve(target, checks);
+    const stat = await lstat(checksPath);
+    const relativeChecks = relative(await realpath(target), await realpath(checksPath));
+    if (!stat.isFile() || stat.isSymbolicLink() || isAbsolute(relativeChecks) || relativeChecks === '..' || relativeChecks.startsWith(`..${sep}`)) throw new Error();
+  } catch {
+    throw new Error('Verification file must be a regular file inside the checkout');
+  }
   const preview = await new WorktreeExecutor({rootDir: target}).previewDeletionExperiment([candidate]);
   if (preview.paths.length !== 1 || preview.paths[0] !== candidate) throw new Error('Candidate failed protection checks');
   const treeEntry = await git(target, 'ls-tree', '-z', head, '--', candidate);
@@ -61,16 +78,20 @@ export async function publishCleanup(input) {
   if (original.sha?.toLowerCase() !== head || !hash.test(original.tree?.sha ?? '')) throw new Error('Invalid base commit');
   const user = await api('GET', `/users/${actor}`);
   if (user.type !== 'User' || user.login?.toLowerCase() !== actor.toLowerCase() || !Number.isSafeInteger(user.id) || user.id <= 0) throw new Error('Invalid initiating user');
+  await checkCheckout();
   const tree = await api('POST', `${repoPath}/git/trees`, {base_tree: original.tree.sha, tree: [{path: candidate, mode: match[1], type: 'blob', sha: null}]});
   if (!hash.test(tree.sha ?? '')) throw new Error('Invalid proposed tree');
   const identity = {name: user.login, email: `${user.id}+${user.login}@users.noreply.github.com`};
+  await checkCheckout();
   const commit = await api('POST', `${repoPath}/git/commits`, {message: 'Propose reviewed cleanup', tree: tree.sha, parents: [head], author: identity, committer: identity});
   if (!hash.test(commit.sha ?? '')) throw new Error('Invalid proposed commit');
   await checkBase();
+  await checkCheckout();
   const cleanupBranch = `guardian/cleanup-${runId}-${runAttempt}`;
   await api('POST', `${repoPath}/git/refs`, {ref: `refs/heads/${cleanupBranch}`, sha: commit.sha});
   try {
     await checkBase();
+    await checkCheckout();
     const pull = await api('POST', `${repoPath}/pulls`, {title: 'Review a Guardian cleanup', head: cleanupBranch, base: branch, draft: true,
       body: `Guardian prepared one deletion after the configured checks passed on commit ${head}.\n\nThis is a review experiment: passing checks do not establish that the file is unused. Review the diff, dynamic and external uses, and deployment checks before merging. No automatic merge is performed.`});
     const prefix = `https://github.com/${repository}/pull/`;
