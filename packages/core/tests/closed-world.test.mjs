@@ -88,6 +88,22 @@ test('rejects a proof after candidate bytes change in a new clean Git HEAD', asy
   await assert.rejects(() => validateClosedWorldProof(root, 'src/orphan.ts', proof), /proof is stale/i);
 });
 
+test('refuses proof and revalidation when Git index hides tracked changes', async (t) => {
+  for (const flag of ['--assume-unchanged', '--skip-worktree']) await t.test(flag, async () => {
+    const root = await repository({files: {'src/orphan.ts': 'export const orphan = true;\n'}});
+    const proof = (await analyzeClosedWorld(root)).proofs.get('src/orphan.ts');
+    assert.ok(proof);
+    await git(root, 'update-index', flag, 'src/main.ts');
+    await writeFile(join(root, 'src/main.ts'), "import './orphan.js';\n");
+    assert.equal((await git(root, 'status', '--porcelain')).stdout.trim(), '');
+    const result = await analyzeClosedWorld(root);
+    assert.equal(result.complete, false);
+    assert.equal(result.proofs.size, 0);
+    assert.ok(result.blockers.some((item) => item.code === 'hidden-git-index-entry'));
+    await assert.rejects(validateClosedWorldProof(root, 'src/orphan.ts', proof), /hidden-git-index-entry/i);
+  });
+});
+
 test('normalizes CRLF for closed-world proof while manifest hashes retain raw bytes', async () => {
   const root = await repository({autocrlf: true, files: {'src/orphan.ts': 'export const unused = true;\r\n'}});
   const analysis = await analyzeClosedWorld(root);

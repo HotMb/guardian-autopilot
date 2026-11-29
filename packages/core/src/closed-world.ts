@@ -162,6 +162,10 @@ async function establishGitSnapshot(root: string, manifest: RepositoryManifest, 
 
 async function checkCleanHead(root: string, blockers: ClosedWorldBlocker[]): Promise<string | undefined> {
   try {
+    const index = await gitBytes(root, ['ls-files', '-v', '-z']);
+    if (index.toString('utf8').split('\0').some((entry) => /^[a-zS] /.test(entry))) {
+      addBlocker(blockers, 'hidden-git-index-entry', 'Git index flags can hide changes; proof requires all tracked files to be checked.');
+    }
     const status = await gitOutput(root, ['status', '--porcelain=v1', '--untracked-files=all']);
     if (status !== '') addBlocker(blockers, 'dirty-git-tree', 'Git working tree is not clean; proof requires a clean snapshot.');
     const head = await gitOutput(root, ['rev-parse', 'HEAD']);
@@ -560,6 +564,9 @@ export async function analyzeClosedWorld(rootDir: string, selectedPaths?: readon
       ...(sourceDigests.has(path) ? {sourceSha256: sourceDigests.get(path)} : {}),
     })));
     const configHash = sha256(normalizeTextLineEndings(await readFile(configPath)));
+    const proofHead = await checkCleanHead(root, blockers);
+    if (proofHead !== head) addBlocker(blockers, 'snapshot-changed-during-analysis', 'Git HEAD changed before proof creation.');
+    if (blockers.length > 0) return blockedAnalysis(root, blockers);
     const proofs = new Map<string, Evidence>();
     for (const path of [...selected].sort()) {
       if (!unreachable.includes(path)) continue;
