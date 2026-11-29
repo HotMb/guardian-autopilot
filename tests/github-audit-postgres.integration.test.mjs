@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {createHmac, randomBytes} from 'node:crypto';
-import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, relative, isAbsolute} from 'node:path';
@@ -115,7 +115,8 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
     if (startAttempted) {
       try { await exec(exe('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], {windowsHide: true, timeout: 60_000}); }
       catch (error) {
-        throw new AggregateError([...(testError ? [testError] : []), error], `Could not confirm temporary PostgreSQL stopped; preserved ${root}`);
+        const serverLog = await readFile(join(root, 'postgres.log'), 'utf8').catch(() => '(no PostgreSQL log)');
+        throw new AggregateError([...(testError ? [testError] : []), error], `Could not confirm temporary PostgreSQL stopped; preserved ${root}. Initial error: ${testError?.message ?? '(none)'}. PostgreSQL log: ${serverLog}`);
       }
     }
     await rm(root, {recursive: true, force: true});
