@@ -142,6 +142,14 @@ Review every preparation command, then explicitly enable it with `--allow-prepar
 
 An experiment requires a clean Git checkout and operates in a new local review branch. It never changes the source branch or pushes to GitHub. Build and test commands also run with your user permissions; inspect them before running an experiment on an unfamiliar project. Passing checks are useful evidence, not a guarantee that no external or untested use exists.
 
+An experimental script can select one candidate with a fresh closed-world proof for a supported private Node application. It requires a clean checkout, a full commit SHA, an explicitly declared list of every runtime and verification entrypoint, and a tracked `guardian-checks.json`. The supported verification configuration is deliberately narrow: `requireAll: true`, and each of `build`, `typecheck`, and `test` runs `node` with exactly one declared entrypoint and no other arguments. Preparation, npm scripts, workflows, and other unmodeled configuration block the proof. The output directory must already exist outside the target checkout.
+
+```bash
+node scripts/github-cleanup-experiment.mjs --target /path/to/project --select-proven --checks guardian-checks.json --head <full-commit-sha> --output /path/to/output
+```
+
+This is a local review experiment, not an automatic GitHub workflow. Verify that the declared entrypoints include tests and all runtime uses, inspect the patch and external consumers, and run trusted checks before applying any change. Proof is recomputed before output, but the checkout can still change concurrently afterward; bind any later action to the reviewed commit and revalidate. Verification commands execute with your user permissions.
+
 The separate `guardian cleanup` command accepts explicitly named tracked files and previews a worktree diff by default. Its `--apply` option is required to apply a verified diff to the source repository.
 
 ## Safety and privacy

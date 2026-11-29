@@ -225,7 +225,7 @@ async function validatePackageBoundary(root: string, manifest: RepositoryManifes
   return undefined;
 }
 
-async function validateSourceConfiguration(root: string, manifest: RepositoryManifest, blockers: ClosedWorldBlocker[]): Promise<void> {
+async function validateSourceConfiguration(root: string, manifest: RepositoryManifest, blockers: ClosedWorldBlocker[], roots: readonly string[]): Promise<void> {
   for (const file of manifest.files) {
     const normalizedPath = file.path.toLowerCase();
     const segments = normalizedPath.split('/');
@@ -233,6 +233,29 @@ async function validateSourceConfiguration(root: string, manifest: RepositoryMan
     const extension = extname(base);
     const inRuntimeConfigurationDirectory = segments.some((segment, index) =>
       runtimeConfigurationDirectories.has(segments.slice(0, index + 1).join('/')));
+    if (file.path === 'guardian-checks.json') {
+      try {
+        const config: unknown = JSON.parse(await readFile(resolve(root, file.path), 'utf8'));
+        if (config === null || typeof config !== 'object' || Array.isArray(config)) throw new Error('Expected an object');
+        const entries = config as Record<string, unknown>;
+        if (Object.keys(entries).some((key) => !['build', 'typecheck', 'test', 'requireAll'].includes(key)) || entries.requireAll !== true) throw new Error('Unsupported verification options');
+        for (const key of ['build', 'typecheck', 'test']) {
+          const value = entries[key];
+          if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('A verification command is missing');
+          const command = value as Record<string, unknown>;
+          if (Object.keys(command).some((field) => !['command', 'args', 'timeoutMs'].includes(field))
+            || command.command !== 'node' || !Array.isArray(command.args) || command.args.length !== 1
+            || typeof command.args[0] !== 'string' || command.args[0].startsWith('-')
+            || !runtimeExtensions.has(extname(command.args[0]).toLowerCase()) || !roots.includes(command.args[0])
+            || (command.timeoutMs !== undefined && (!Number.isSafeInteger(command.timeoutMs) || (command.timeoutMs as number) < 1))) {
+            throw new Error('Verification commands must execute one declared root using node');
+          }
+        }
+      } catch {
+        addBlocker(blockers, 'unsupported-runtime-configuration', 'Verification commands are not fully represented by the declared runtime roots.', file.path);
+      }
+      continue;
+    }
     const genericJsonConfiguration = extension === '.json' && !supportedJsonConfigurations.has(normalizedPath);
     if (inRuntimeConfigurationDirectory || runtimeConfigurationNames.has(base)
       || runtimeConfigurationExtensions.has(extension) || genericJsonConfiguration || base.startsWith('.env')) {
@@ -511,7 +534,7 @@ export async function analyzeClosedWorld(rootDir: string, selectedPaths?: readon
     const head = await checkCleanHead(root, blockers);
     const gitSnapshot = await establishGitSnapshot(root, manifest, blockers);
     const packageName = await validatePackageBoundary(root, manifest, blockers);
-    await validateSourceConfiguration(root, manifest, blockers);
+    await validateSourceConfiguration(root, manifest, blockers, closedWorld.entryFiles);
 
     const sourcePaths = new Set(manifest.files.filter((file) => runtimeExtensions.has(extname(file.path).toLowerCase())).map((file) => file.path));
     const roots = [...closedWorld.entryFiles].sort();

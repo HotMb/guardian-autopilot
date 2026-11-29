@@ -118,6 +118,51 @@ test('normalizes CRLF for closed-world proof while manifest hashes retain raw by
   assert.equal(hasMatchingClosedWorldProof({kind: 'closed-world-unreachable', path: 'src/orphan.ts', evidence: [proof]}, binding.repositoryHead, binding.candidateSha256), true);
 });
 
+test('models a strict verification config only when every command is a declared source root', async (t) => {
+  const command = {command: 'node', args: ['src/main.js']};
+  const checks = {build: command, typecheck: command, test: command, requireAll: true};
+  const make = (value) => repository({roots: ['src/main.js'], files: {'src/main.js': 'export const boot = true;\n', 'src/orphan.js': 'export const unused = true;\n'}, sourceConfig: {'guardian-checks.json': JSON.stringify(value)}});
+  const valid = await analyzeClosedWorld(await make(checks));
+  assert.equal(valid.complete, true, JSON.stringify(valid.blockers));
+  assert.ok(valid.proofs.has('src/orphan.js'));
+  for (const [label, value] of [
+    ['undeclared script', {...checks, test: {command: 'node', args: ['src/orphan.js']}}],
+    ['inline script', {...checks, test: {command: 'node', args: ['-e', 'require("./src/orphan.js")']}}],
+    ['npm script', {...checks, test: {command: 'npm', args: ['test']}}],
+    ['additional args', {...checks, test: {command: 'node', args: ['src/main.js', 'src/orphan.js']}}],
+    ['preparation', {...checks, prepare: [command]}],
+    ['unknown field', {...checks, extra: 'src/orphan.js'}],
+    ['disabled requireAll', {...checks, requireAll: false}],
+    ['implicit requireAll', {build: command, typecheck: command, test: command}],
+    ['missing check', {build: command, test: command}],
+  ]) await t.test(label, async () => {
+    const analysis = await analyzeClosedWorld(await make(value));
+    assert.equal(analysis.complete, false);
+    assert.equal(analysis.proofs.size, 0);
+    assert.ok(analysis.blockers.some((item) => item.code === 'unsupported-runtime-configuration'));
+  });
+});
+
+test('protects files used only by an explicitly declared verification root', async () => {
+  const main = {command: 'node', args: ['src/main.js']};
+  const tests = {command: 'node', args: ['src/check.js']};
+  const root = await repository({
+    roots: ['src/main.js', 'src/check.js'],
+    files: {
+      'src/main.js': 'export const main = true;\n',
+      'src/check.js': "import './used-by-test.js';\n",
+      'src/used-by-test.js': 'export const testDependency = true;\n',
+      'src/orphan.js': 'export const unused = true;\n',
+    },
+    sourceConfig: {'guardian-checks.json': JSON.stringify({build: main, typecheck: main, test: tests, requireAll: true})},
+  });
+  const analysis = await analyzeClosedWorld(root);
+  assert.equal(analysis.complete, true, JSON.stringify(analysis.blockers));
+  assert.ok(analysis.reachable.includes('src/used-by-test.js'));
+  assert.equal(analysis.proofs.has('src/used-by-test.js'), false);
+  assert.ok(analysis.proofs.has('src/orphan.js'));
+});
+
 test('blocks missing explicit roots, public packages, and package scripts', async (t) => {
   const noRoots = await repository({roots: []}).catch(async (error) => {
     // The configuration loader rejects the empty list before repository creation can succeed.
