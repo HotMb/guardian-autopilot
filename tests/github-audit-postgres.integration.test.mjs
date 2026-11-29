@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {createHmac, randomBytes} from 'node:crypto';
-import {access, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, relative, isAbsolute} from 'node:path';
@@ -33,11 +33,13 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
   const port = await unusedLocalPort();
   let startAttempted = false;
   let pool;
+  let testError;
   try {
     await writeFile(pwfile, password, {mode: 0o600});
     await exec(exe('initdb'), ['-D', data, '-U', 'guardian_test', '--auth=scram-sha-256', '--pwfile', pwfile, '--no-locale'], {windowsHide: true, timeout: 60_000});
     startAttempted = true;
-    await exec(exe('pg_ctl'), ['-D', data, '-l', join(root, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port}`, '-w', 'start'], {windowsHide: true, timeout: 60_000});
+    const socketOption = process.platform === 'win32' ? '' : ` -k ${root}`;
+    await exec(exe('pg_ctl'), ['-D', data, '-l', join(root, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port}${socketOption}`, '-w', 'start'], {windowsHide: true, timeout: 60_000});
     pool = new pg.Pool({host: '127.0.0.1', port, user: 'guardian_test', password, database: 'postgres', max: 2});
     const queue = new PostgresGitHubAuditQueue({pool});
     await queue.initialize();
@@ -106,14 +108,16 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
         });
       }
     }
+  } catch (error) {
+    testError = error;
+    throw error;
   } finally {
     await pool?.end();
     if (startAttempted) {
       try { await exec(exe('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], {windowsHide: true, timeout: 60_000}); }
-      catch {
-        let pidExists = true;
-        try { await access(join(data, 'postmaster.pid')); } catch { pidExists = false; }
-        if (pidExists) throw new Error(`Temporary PostgreSQL may still be running; preserved ${root}`);
+      catch (error) {
+        const serverLog = await readFile(join(root, 'postgres.log'), 'utf8').catch(() => '(no PostgreSQL log)');
+        throw new AggregateError([...(testError ? [testError] : []), error], `Could not confirm temporary PostgreSQL stopped; preserved ${root}. Initial error: ${testError?.message ?? '(none)'}. PostgreSQL log: ${serverLog}`);
       }
     }
     await rm(root, {recursive: true, force: true});
