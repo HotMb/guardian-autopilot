@@ -236,24 +236,25 @@ function blockedSummary(code: string): string {
   return descriptions[code] ?? descriptions.audit_analysis_failed!;
 }
 
-function safeCheckSummary(job: GitHubAuditJob, reportMarkdown?: string, blockedCode?: string, archiveEvidence?: ArchiveEvidence): string {
+function safeCheckSummary(job: GitHubAuditJob, reportMarkdown?: string, blockedCode?: string, archiveEvidence?: ArchiveEvidence): {summary: string; unavailable: boolean} {
   const heading = `CleanCode audit for ${job.fullName} at commit ${job.commitSha}`;
-  if (blockedCode !== undefined) return `## ${heading}\n\n**Analysis blocked.** ${blockedSummary(blockedCode)}\n\nNo repository files were modified and no project scripts were executed.`;
-  if (reportMarkdown === undefined) return `## ${heading}\n\n**Analysis blocked.** ${blockedSummary('audit_analysis_failed')}`;
+  if (blockedCode !== undefined) return {summary: `## ${heading}\n\n**Analysis blocked.** ${blockedSummary(blockedCode)}\n\nNo repository files were modified and no project scripts were executed.`, unavailable: false};
+  if (reportMarkdown === undefined) return {summary: `## ${heading}\n\n**Analysis blocked.** ${blockedSummary('audit_analysis_failed')}`, unavailable: true};
   const escapeHtml = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const body = `<details><summary>Complete CleanCode report (Markdown)</summary>\n\n${escapeHtml(reportMarkdown)}\n\n</details>`;
   const provenance = archiveEvidence === undefined ? '' : `Archive SHA-256: \`${archiveEvidence.sha256}\`\n\nArchive files: ${archiveEvidence.files}; compressed bytes: ${archiveEvidence.compressedBytes}. The digest identifies the downloaded archive; it is not proof that deletion is safe.\n\n`;
   const summary = `## ${heading}\n\n${provenance}This report is **read-only**. The hosted audit did not execute repository scripts or modify repository files. External analyzers and closed-world execution proofs are disabled in hosted mode; deletion readiness remains fail-closed.\n\nManually review the candidate and its runtime and external uses independently of this report. If the repository has configured verification commands, separately run the cleanup review workflow as an experiment for the selected file and review its output. Passing checks do not prove a file is unused or authorize deletion.\n\n${body}`;
-  if (summary.length <= maxCheckSummaryChars) return summary;
-  return `## ${heading}\n\n${provenance}**Report too large for GitHub Checks.** The complete report was not shortened or partially published. No candidate is actionable from this result.\n\nThe read-only analysis finished; no repository files were modified and no project scripts were executed.`;
+  if (summary.length <= maxCheckSummaryChars) return {summary, unavailable: false};
+  return {summary: `## ${heading}\n\n${provenance}**Report too large for GitHub Checks.** The complete report was not shortened or partially published. No candidate is actionable from this result.\n\nThe read-only analysis finished; no repository files were modified and no project scripts were executed.`, unavailable: true};
 }
 
 function checkOutput(job: GitHubAuditJob, reportJson?: string, blockedCode?: string, archiveEvidence?: ArchiveEvidence): GitHubCheckOutput {
-  const isBlocked = blockedCode !== undefined;
+  const result = safeCheckSummary(job, reportJson, blockedCode, archiveEvidence);
+  const isBlocked = blockedCode !== undefined || result.unavailable;
   return {
     conclusion: isBlocked ? 'action_required' : 'neutral',
-    title: isBlocked ? 'CleanCode analysis blocked safely' : 'CleanCode report ready for review',
-    summary: safeCheckSummary(job, reportJson, blockedCode, archiveEvidence),
+    title: result.unavailable ? 'CleanCode report unavailable' : isBlocked ? 'CleanCode analysis blocked safely' : 'CleanCode report ready for review',
+    summary: result.summary,
   };
 }
 

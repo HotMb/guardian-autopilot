@@ -396,7 +396,8 @@ test('oversized hosted reports fail closed instead of publishing a truncated can
       async createCheckRun() { return 903; },
       async completeCheckRun(owner, name, id, result) { output = result; },
     }), async () => {}, async () => {});
-    assert.equal(output.conclusion, 'neutral');
+    assert.equal(output.conclusion, 'action_required');
+    assert.equal(output.title, 'CleanCode report unavailable');
     assert.match(output.summary, /Report too large for GitHub Checks/);
     assert.match(output.summary, /No candidate is actionable/);
     assert.doesNotMatch(output.summary, /Complete CleanCode report|unreferenced-module-0000/);
