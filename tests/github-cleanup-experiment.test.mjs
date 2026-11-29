@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 
 const exec = promisify(execFile);
 const runner = fileURLToPath(new URL('../scripts/github-cleanup-experiment.mjs', import.meta.url));
@@ -35,6 +36,9 @@ test('hosted experiment writes a review patch only after checks pass on the requ
   assert.equal(report.baseCommit, head);
   assert.equal(report.candidate, 'unused.js');
   assert.equal(report.verified, true);
+  assert.equal(report.selection, 'manual');
+  assert.equal(report.patchSha256, createHash('sha256').update(patch, 'utf8').digest('hex'));
+  assert.match(report.note, /not authorization/i);
   assert.match(patch, /deleted file mode/);
   assert.match(patch, /unused\.js/);
   assert.equal(await readFile(join(root, 'unused.js'), 'utf8'), 'export const unused = true;\n');
