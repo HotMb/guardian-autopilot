@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {createHmac, randomBytes} from 'node:crypto';
-import {access, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, relative, isAbsolute} from 'node:path';
@@ -111,9 +111,7 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
     if (startAttempted) {
       try { await exec(exe('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], {windowsHide: true, timeout: 60_000}); }
       catch {
-        let pidExists = true;
-        try { await access(join(data, 'postmaster.pid')); } catch { pidExists = false; }
-        if (pidExists) throw new Error(`Temporary PostgreSQL may still be running; preserved ${root}`);
+        throw new Error(`Could not confirm temporary PostgreSQL stopped; preserved ${root}`);
       }
     }
     await rm(root, {recursive: true, force: true});
