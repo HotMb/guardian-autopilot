@@ -43,7 +43,12 @@ export async function publishCleanup(input) {
         headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? {'Content-Type': 'application/json'} : {})},
         ...(body ? {body: JSON.stringify(body)} : {})});
     } catch { throw new Error('GitHub request failed'); }
-    if (!response.ok) throw new Error(`GitHub request failed (HTTP ${response.status})`);
+    if (!response.ok) {
+      const hint = method === 'POST' && path === `/repos/${repository}/pulls` && response.status === 403
+        ? '; check repository Actions permissions and pull request creation policy'
+        : '';
+      throw new Error(`GitHub request failed (HTTP ${response.status})${hint}`);
+    }
     try { return await response.json(); } catch { throw new Error('Invalid GitHub response'); }
   }
   const repoPath = `/repos/${repository}`;

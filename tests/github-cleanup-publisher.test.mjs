@@ -113,6 +113,7 @@ test('reports a denied pull request without exposing credentials', async () => {
   const api = github(input.head, {forbidPull: true});
   await assert.rejects(publishCleanup({...input, fetch: api.fetch}), (error) => {
     assert.match(error.message, /guardian\/cleanup-123-1/);
+    assert.match(error.message, /check repository Actions permissions/i);
     assert.doesNotMatch(error.message, /test-token/);
     return true;
   });
