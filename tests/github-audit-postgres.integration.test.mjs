@@ -33,6 +33,7 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
   const port = await unusedLocalPort();
   let startAttempted = false;
   let pool;
+  let testError;
   try {
     await writeFile(pwfile, password, {mode: 0o600});
     await exec(exe('initdb'), ['-D', data, '-U', 'guardian_test', '--auth=scram-sha-256', '--pwfile', pwfile, '--no-locale'], {windowsHide: true, timeout: 60_000});
@@ -106,12 +107,15 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
         });
       }
     }
+  } catch (error) {
+    testError = error;
+    throw error;
   } finally {
     await pool?.end();
     if (startAttempted) {
       try { await exec(exe('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], {windowsHide: true, timeout: 60_000}); }
-      catch {
-        throw new Error(`Could not confirm temporary PostgreSQL stopped; preserved ${root}`);
+      catch (error) {
+        throw new AggregateError([...(testError ? [testError] : []), error], `Could not confirm temporary PostgreSQL stopped; preserved ${root}`);
       }
     }
     await rm(root, {recursive: true, force: true});
