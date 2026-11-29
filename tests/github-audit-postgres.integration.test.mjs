@@ -38,7 +38,8 @@ test('PostgreSQL migration, lease fencing and paused webhook ingestion', {skip: 
     await writeFile(pwfile, password, {mode: 0o600});
     await exec(exe('initdb'), ['-D', data, '-U', 'guardian_test', '--auth=scram-sha-256', '--pwfile', pwfile, '--no-locale'], {windowsHide: true, timeout: 60_000});
     startAttempted = true;
-    await exec(exe('pg_ctl'), ['-D', data, '-l', join(root, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port}`, '-w', 'start'], {windowsHide: true, timeout: 60_000});
+    const socketOption = process.platform === 'win32' ? '' : ` -k ${root}`;
+    await exec(exe('pg_ctl'), ['-D', data, '-l', join(root, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port}${socketOption}`, '-w', 'start'], {windowsHide: true, timeout: 60_000});
     pool = new pg.Pool({host: '127.0.0.1', port, user: 'guardian_test', password, database: 'postgres', max: 2});
     const queue = new PostgresGitHubAuditQueue({pool});
     await queue.initialize();
